@@ -1,0 +1,10 @@
+build/
+data/
+results/
+*.onnx
+*.asrmodel
+*.ckpt
+*.safetensors
+whisper-*/
+__pycache__/
+venv/
