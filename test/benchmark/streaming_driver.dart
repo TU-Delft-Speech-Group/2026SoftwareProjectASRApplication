@@ -104,6 +104,15 @@ Future<String> _transcribeOneShot(
   WindowingService windowing,
 ) async {
   final samples = _pcm16ToFloats(pcm);
+  if (streaming.needsRawAudio) {
+    // Raw-audio engines (Whisper) get the samples, not mel frames. flush()
+    // decodes the whole utterance once, without the minimum-step rule.
+    final raw = [Float32List.fromList(samples)];
+    final result = streaming is FlushableTranscription
+        ? await (streaming as FlushableTranscription).flush(raw)
+        : await streaming.process(raw);
+    return result?.hypothesis ?? streaming.confirmedText;
+  }
   final melFrames = <Float32List>[
     for (final w in windowing.addSamples(samples, flush: true))
       Float32List.fromList(w.melEnergies),
