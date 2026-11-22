@@ -49,6 +49,7 @@ SETS = {
     "dysone":  ("Eng_DysOne_test", "Eng_DysOne_test/text"),
     "realenv": ("M01EnglishRealEnvironment", "M01EnglishRealEnvironment/English/Spon0513/text"),
     "dysone-nl":  ("DysOne_test", "DysOne_test/text"),
+    "dysone-nl-m02": ("M02Dutch_test_noPII", "M02Dutch_test_noPII/text"),
     "realenv-nl": ("ReadEnvironment", "ReadEnvironment/Dutch/Spon0513/text"),
 }
 

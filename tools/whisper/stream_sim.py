@@ -86,7 +86,7 @@ def quietest_point(pcm, frm, to):
     return frm + int(starts[int(np.argmin(e))]) + win // 2
 
 
-def simulate_stream(pcm, decode, cap_s, step_s, min_s, profile, n_forced):
+def simulate_stream(pcm, decode, cap_s, step_s, min_s, profile, n_forced, agreement=True):
     """Runs the app logic over one stream. decode(audio) -> (text, n_generated)."""
     p = PROFILES[profile] if isinstance(profile, str) else profile
     end = len(pcm)
@@ -98,6 +98,8 @@ def simulate_stream(pcm, decode, cap_s, step_s, min_s, profile, n_forced):
     busy_until = 0.0
     events = []           # (time on screen, audio end covered)
     n_dec = 0
+    revisions = 0      # words on screen changed or removed by the next update
+    prev_disp = []
     compute_s = 0.0
 
     def run(audio):
@@ -122,16 +124,24 @@ def simulate_stream(pcm, decode, cap_s, step_s, min_s, profile, n_forced):
                 events.append((busy_until, cut))
                 seg_start = last_end = cut
                 prev, confirmed, last_hyp = [], [], ""
+                prev_disp = []
             else:
                 text, c = run(pcm[seg_start:total])
                 busy_until = t + c
                 last_end = total
                 words = text.split()
-                agreed = common_prefix(prev, words)
-                if agreed > len(confirmed) and common_prefix(confirmed, words) == len(confirmed):
-                    confirmed = words[:agreed]
-                prev = words
-                last_hyp = " ".join(confirmed + words[len(confirmed):])
+                if agreement:
+                    agreed = common_prefix(prev, words)
+                    if agreed > len(confirmed) and common_prefix(confirmed, words) == len(confirmed):
+                        confirmed = words[:agreed]
+                    prev = words
+                    shown = confirmed + words[len(confirmed):]
+                else:
+                    shown = words
+                if words:   # the app ignores empty decodes on screen
+                    revisions += max(0, len(prev_disp) - common_prefix(prev_disp, shown))
+                    prev_disp = shown
+                last_hyp = " ".join(shown)
                 events.append((busy_until, total))
         t += TICK_S
 
@@ -156,7 +166,7 @@ def simulate_stream(pcm, decode, cap_s, step_s, min_s, profile, n_forced):
     times = [et for et, _ in events]
     gaps = np.diff(times) if len(times) > 1 else np.array([])
     return dict(final_flush=final_flush, final_noflush=final_noflush, latency=lat,
-                gaps=gaps.tolist(), n_dec=n_dec, compute_s=compute_s, audio_s=end / SR)
+                gaps=gaps.tolist(), n_dec=n_dec, revisions=revisions, compute_s=compute_s, audio_s=end / SR)
 
 
 def build_streams(items, read_audio, stream_s):
@@ -224,6 +234,7 @@ def main():
     ap.add_argument("--stream-seconds", type=float, default=60.0)
     ap.add_argument("--profile", default="nord_ce4_fused", choices=list(PROFILES))
     ap.add_argument("--limit", type=int, default=0, help="only first N utterances (smoke test)")
+    ap.add_argument("--no-agreement", action="store_true", help="show the newest decode as is (no local agreement)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
 
@@ -260,12 +271,12 @@ def main():
     priv.mkdir(parents=True, exist_ok=True)
     for cap in args.caps:
         t0 = time.time()
-        pairs_f, pairs_n, lat, gaps, n_dec, comp = [], [], [], [], 0, 0.0
+        pairs_f, pairs_n, lat, gaps, n_dec, comp, revs = [], [], [], [], 0, 0.0, 0
         hyp_rows = []
         for k, (ids, pcm, ref) in enumerate(streams):
-            r = simulate_stream(pcm, decode, cap, args.step, args.min_audio, args.profile, n_forced)
+            r = simulate_stream(pcm, decode, cap, args.step, args.min_audio, args.profile, n_forced, agreement=not args.no_agreement)
             pairs_f.append((ref, r["final_flush"])); pairs_n.append((ref, r["final_noflush"]))
-            lat += r["latency"]; gaps += r["gaps"]; n_dec += r["n_dec"]; comp += r["compute_s"]
+            lat += r["latency"]; gaps += r["gaps"]; n_dec += r["n_dec"]; comp += r["compute_s"]; revs += r["revisions"]
             hyp_rows.append({"stream": k, "ids": ids, "ref": ref, "flush": r["final_flush"],
                              "noflush": r["final_noflush"]})
             print(f"  cap {cap:g} s: stream {k + 1}/{len(streams)} ({time.time() - t0:.0f} s)", flush=True)
@@ -277,7 +288,9 @@ def main():
                 f"WER no-flush {100 * wn:5.1f}% | CER flush {100 * cf:5.1f}% | "
                 f"first-display latency mean {lat.mean():.2f} s, p90 {np.percentile(lat, 90):.2f} s | "
                 f"update interval median {np.median(gaps):.2f} s | decodes {n_dec}, "
-                f"device compute / audio {comp / total_audio:.2f}")
+                f"device compute / audio {comp / total_audio:.2f} | "
+                f"word revisions/min {revs / (total_audio / 60):.1f} | "
+                f"agreement {'off' if args.no_agreement else 'on'}, step {args.step} s")
         print(line)
         lines.append(line)
         with open(priv / f"streamsim_{stamp}_cap{cap:g}.json", "w", encoding="utf-8") as f:
