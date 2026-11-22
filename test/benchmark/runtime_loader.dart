@@ -8,6 +8,7 @@ import 'package:asr_application/data/services/local/local_model_service.dart';
 import 'package:asr_application/domain/models/model/model_files.dart';
 import 'package:asr_application/domain/models/model/model_metadata.dart';
 import 'package:asr_application/services/engines/espnet/espnet_asr_engine.dart';
+import 'package:asr_application/services/engines/whisper/whisper_asr_engine.dart';
 import 'package:asr_application/services/pipeline/asr_model_config.dart';
 import 'package:asr_application/services/pipeline/asr_runtime_instance.dart';
 import 'package:flutter/foundation.dart' show FlutterError;
@@ -21,8 +22,11 @@ import 'package:path/path.dart' as p;
 //   3. A model already installed by the production install pipeline at
 //      <documents>/models/<name>/, used in place.
 //
-// Each source produces the same on-disk layout (encoder.onnx, ctc.onnx,
-// optional decoder.onnx, vocab.txt) which the runtime is built against.
+// The engine comes from the package's manifest.json, like in the app:
+// "whisper" builds a Whisper runtime (encoder.onnx, decoder.onnx,
+// tokenizer.json, plus cross_kv.onnx for the KV-cache pipeline); anything else,
+// or no manifest, builds the ESPnet runtime (encoder.onnx, ctc.onnx, optional
+// decoder.onnx, vocab.txt) exactly as before.
 class BenchmarkRuntime {
   BenchmarkRuntime._({required this.runtime, Directory? temporaryDir})
     : _temporaryDir = temporaryDir;
@@ -150,6 +154,17 @@ class BenchmarkRuntime {
     required AsrModelConfig config,
     required bool ctcOnly,
   }) async {
+    final metadata = await _metadataFromManifest(dirPath);
+    if (metadata != null && metadata.engine == 'whisper') {
+      return const WhisperAsrEngine().createRuntime(
+        ModelFiles(
+          encoderPath: File(p.join(dirPath, 'encoder.onnx')),
+          decoderPath: File(p.join(dirPath, 'decoder.onnx')),
+          tokenizerPath: File(p.join(dirPath, 'tokenizer.json')),
+        ),
+        metadata,
+      );
+    }
     final decoderFile = File(p.join(dirPath, 'decoder.onnx'));
     final files = ModelFiles(
       encoderPath: File(p.join(dirPath, 'encoder.onnx')),
@@ -164,14 +179,30 @@ class BenchmarkRuntime {
     );
   }
 
-  static Future<AsrModelConfig?> _configFromManifest(String dirPath) async {
+  /// Engine of the model in [dirPath] according to its manifest.json:
+  /// 'whisper', or 'espnet' when the manifest is missing or names no other
+  /// engine (old ESPnet packages have no engine field).
+  static Future<String> engineForDir(String dirPath) async {
+    final metadata = await _metadataFromManifest(dirPath);
+    return metadata?.engine == 'whisper' ? 'whisper' : 'espnet';
+  }
+
+  static Future<ModelMetadata?> _metadataFromManifest(String dirPath) async {
     final manifestFile = File(p.join(dirPath, 'manifest.json'));
     if (!await manifestFile.exists()) return null;
     try {
       final manifest =
           jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
-      final metadata = ModelMetadata.fromManifest(manifest);
-      if (metadata == null) return null;
+      return ModelMetadata.fromManifest(manifest);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<AsrModelConfig?> _configFromManifest(String dirPath) async {
+    final metadata = await _metadataFromManifest(dirPath);
+    if (metadata == null) return null;
+    try {
       return AsrModelConfig.fromMetadata(metadata);
     } catch (_) {
       return null;
