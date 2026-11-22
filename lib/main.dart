@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:asr_application/config/local_model_storage.dart';
@@ -80,6 +81,13 @@ Future<void> main() async {
   }
 
   final asrController = AsrRuntimeController(loadRuntime: loadRuntime);
+
+  // Persist the model chosen in Settings; before, the name was only saved at
+  // startup, so a restart went back to the previous model. Same behaviour as
+  // the dev-branch fix 5af2540 (#248); drop this when dev is merged into main.
+  installController.addListener(() {
+    unawaited(activeModelStore.set(installController.activeModelName));
+  });
   if (activeModelName != null) {
     await asrController.loadModel(activeModelName);
     await activeModelStore.set(activeModelName);
