@@ -108,7 +108,7 @@ def check(fixed, before, cross_path):
     import onnxruntime as ort
     rng = np.random.default_rng(0)
     co = ort.InferenceSession(cross_path)
-    ck, cv = co.run(None, {"encoder_hidden_states": rng.standard_normal((1, 1500, 768)).astype(np.float32)})
+    ck, cv = co.run(None, {"encoder_hidden_states": rng.standard_normal((1, 1500, co.get_inputs()[0].shape[2])).astype(np.float32)})
     L, _, H, _, Dh = ck.shape
     toks = [50258, 50259, 50359, 50363, 440, 2068, 7981, 1308, 13, 286] + [291] * 20
     res = {}
