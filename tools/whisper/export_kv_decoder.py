@@ -117,10 +117,17 @@ def export(module, args, path, names_in, names_out, dyn):
         prog.save(path, external_data=False)
     except TypeError:
         prog.save(path)
-        onnx.save(onnx.load(path), path)
-    for f in os.listdir(OUT):
-        if f.endswith(".data"):
-            os.remove(os.path.join(OUT, f))
+        try:
+            onnx.save(onnx.load(path), path)
+        except ValueError:
+            pass  # over 2 GB: keep the separate weights file
+    m = onnx.load(path, load_external_data=False)
+    if any(t.data_location == onnx.TensorProto.EXTERNAL for t in m.graph.initializer):
+        print(f"    {path}: over 2 GB, weights kept in {os.path.basename(path)}.data")
+    else:
+        for f in os.listdir(OUT):
+            if f.endswith(".data"):
+                os.remove(os.path.join(OUT, f))
     print(f"    {path}: {os.path.getsize(path)/1e6:.0f} MB")
 
 
