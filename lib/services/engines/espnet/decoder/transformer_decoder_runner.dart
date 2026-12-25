@@ -24,3 +24,8 @@ abstract class TransformerDecoderRunner {
 
   Future<void> dispose();
 }
+
+/// Optional capability: release decoder caches that are no longer needed.
+abstract interface class DisposableDecoderCaches {
+  Future<void> disposeCaches(Iterable<Object> caches);
+}

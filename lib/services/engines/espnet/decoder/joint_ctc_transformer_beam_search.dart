@@ -37,7 +37,24 @@ class JointCtcTransformerBeamSearch {
   });
 
   Future<Int32List> decode() async {
+    // Native cache tensors that have not been released yet.
+    final live = Set<Object>.identity();
+    try {
+      return await _decode(live);
+    } finally {
+      await _disposeCaches(live.toList());
+    }
+  }
+
+  Future<void> _disposeCaches(Iterable<Object> caches) async {
+    if (decoder case final DisposableDecoderCaches d) {
+      await d.disposeCaches(caches);
+    }
+  }
+
+  Future<Int32List> _decode(Set<Object> live) async {
     final initialCaches = await decoder.initialCaches();
+    live.addAll(initialCaches);
     if (initialCaches.length != decoder.numLayers) {
       throw StateError(
         'runner.initialCaches returned ${initialCaches.length} entries but '
@@ -67,6 +84,7 @@ class JointCtcTransformerBeamSearch {
           prefix: hyp.yseq,
           caches: hyp.caches,
         );
+        live.addAll(result.caches);
         if (!validatedRunnerOutput) {
           if (result.logProbs.length != decoder.vocab) {
             throw StateError(
@@ -154,6 +172,13 @@ class JointCtcTransformerBeamSearch {
       candidates.sort((a, b) => _score(b).compareTo(_score(a)));
       ended.addAll(candidates.where((hyp) => hyp.ended));
       active = candidates.where((hyp) => !hyp.ended).take(beamSize).toList();
+
+      // Candidates can share caches, so release only those no active one uses.
+      final keep = Set<Object>.identity()
+        ..addAll(active.expand((hyp) => hyp.caches));
+      final unused = live.where((cache) => !keep.contains(cache)).toList();
+      live.removeAll(unused);
+      await _disposeCaches(unused);
 
       if (active.isEmpty) break;
       if (_endDetect(ended, step)) break;

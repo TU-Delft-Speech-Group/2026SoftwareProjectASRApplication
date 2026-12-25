@@ -15,7 +15,8 @@ import 'transformer_decoder_runner.dart';
 /// distribution `[1, vocab]` (last position only, not all prefix positions),
 /// already log-softmaxed. The constructor validates that the session has the
 /// expected number of inputs/outputs for the given `numLayers`.
-class OrtTransformerDecoderRunner implements TransformerDecoderRunner {
+class OrtTransformerDecoderRunner
+    implements TransformerDecoderRunner, DisposableDecoderCaches {
   final OrtSession session;
   final OrtValue encoderOut;
 
@@ -87,6 +88,13 @@ class OrtTransformerDecoderRunner implements TransformerDecoderRunner {
 
   @override
   Future<void> dispose() => encoderOut.dispose();
+
+  @override
+  Future<void> disposeCaches(Iterable<Object> caches) async {
+    for (final cache in caches) {
+      await (cache as OrtValue).dispose();
+    }
+  }
 
   @override
   Future<List<Object>> initialCaches() async {
