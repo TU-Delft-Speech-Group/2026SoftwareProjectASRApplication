@@ -145,8 +145,11 @@ from the token list; pass `--blank-id`, `--unk-id`, `--sos-eos-id`,
 `--suppressed-ids` (comma-separated), or `--word-boundary-marker` to override a
 field when a model breaks the usual ESPnet conventions.
 
-> The decoder hidden size is **not** stored here — the app reads it directly
-> from the decoder ONNX model at load time, so it always matches the file.
+> The decoder hidden size is **not** stored here. The app reads it from the
+> decoder ONNX model's `cache_*` input shape at load time. If the runtime does
+> not report a usable shape, it falls back to the encoder output width (ESPnet
+> decoders use attention_dim = encoder output size), e.g. 256 for the Dutch CGN
+> model and 512 for the English GigaSpeech model.
 
 ## Running the tests
 

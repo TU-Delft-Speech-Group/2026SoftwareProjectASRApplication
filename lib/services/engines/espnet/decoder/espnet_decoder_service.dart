@@ -87,16 +87,18 @@ class EspnetDecoderService {
     }
     // ESPnet decoders use attention_dim == encoder output size, so the encoder
     // output's last axis is the right cache width when the model didn't say.
-    if (!_sizeFromModel && encoderOutput.shape.isNotEmpty) {
-      final encDim = encoderOutput.shape.last;
-      if (encDim > 0 && encDim != _decoderOutputSize) {
-        dev.log(
-          'cacheSize fallback $_decoderOutputSize != encoder dim $encDim, '
-          'using $encDim',
-          name: 'EspnetDecoder',
-        );
-        _decoderOutputSize = encDim;
-      }
+    final width = resolveCacheWidth(
+      fromModel: _sizeFromModel ? _decoderOutputSize : null,
+      fallback: _decoderOutputSize,
+      encoderShape: encoderOutput.shape,
+    );
+    if (width != _decoderOutputSize) {
+      dev.log(
+        'cacheSize fallback $_decoderOutputSize != encoder dim $width, '
+        'using $width',
+        name: 'EspnetDecoder',
+      );
+      _decoderOutputSize = width;
     }
     dev.log(
       'makeRunner: encoderOut shape=${encoderOutput.shape} '
@@ -121,4 +123,19 @@ class EspnetDecoderService {
     _session = null;
     await session?.close();
   }
+}
+
+/// Picks the decoder cache width: the model's reported value if there is one,
+/// otherwise the encoder output's last axis (ESPnet decoders use
+/// attention_dim == encoder output size), otherwise [fallback].
+int resolveCacheWidth({
+  int? fromModel,
+  required int fallback,
+  required List<int> encoderShape,
+}) {
+  if (fromModel != null && fromModel > 0) return fromModel;
+  if (encoderShape.isNotEmpty && encoderShape.last > 0) {
+    return encoderShape.last;
+  }
+  return fallback;
 }
