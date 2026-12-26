@@ -16,12 +16,13 @@ export 'espnet_decoder_config.dart';
 /// [OrtTransformerDecoderRunner.dispose] once decoding is complete.
 class EspnetDecoderService {
   EspnetDecoderService({required EspnetDecoderConfig config})
-      : _config = config;
+    : _config = config;
 
   final EspnetDecoderConfig _config;
   OrtSession? _session;
   int _numLayers = 0;
   int _decoderOutputSize = 0;
+  bool _sizeFromModel = false;
 
   bool get isInitialized => _session != null;
 
@@ -37,19 +38,24 @@ class EspnetDecoderService {
           );
     // Input layout: [tgt, encoder_out, cache_0 … cache_{n-1}]
     _numLayers = session.inputNames.length - 2;
-    _decoderOutputSize = await _resolveDecoderOutputSize(session);
+    final resolved = await _resolveDecoderOutputSize(session);
+    _sizeFromModel = resolved != null;
+    _decoderOutputSize = resolved ?? _config.decoderOutputSize;
     _session = session;
-    dev.log('initialized: ${_config.modelAssetPath}', name: 'EspnetDecoder');
+    dev.log(
+      'initialized: ${_config.modelFilePath ?? _config.modelAssetPath} '
+      'layers=$_numLayers cacheSize=$_decoderOutputSize '
+      '(${_sizeFromModel ? "from model" : "fallback, will check encoder"})',
+      name: 'EspnetDecoder',
+    );
   }
 
   /// The decoder cache hidden size is the static last axis of the `cache_*`
-  /// inputs (shape `[batch, length, size]`; axes 0 and 1 are dynamic). Reading
-  /// it from the model means the empty-cache shape matches whatever recipe was
-  /// exported — e.g. a 256-wide Dutch decoder vs. a 512-wide English one —
-  /// instead of trusting a hardcoded config value. Falls back to the configured
-  /// size if the runtime does not report a usable shape.
-  Future<int> _resolveDecoderOutputSize(OrtSession session) async {
-    if (session.inputNames.length < 3) return _config.decoderOutputSize;
+  /// inputs (shape `[batch, length, size]`). Returns null when the runtime
+  /// reports it as dynamic or not at all, so the caller can fall back to the
+  /// encoder output width instead of a fixed value.
+  Future<int?> _resolveDecoderOutputSize(OrtSession session) async {
+    if (session.inputNames.length < 3) return null;
     final firstCacheName = session.inputNames[2];
     try {
       final info = await session.getInputInfo();
@@ -58,14 +64,18 @@ class EspnetDecoderService {
         orElse: () => const <String, dynamic>{},
       );
       final shape = cacheInfo['shape'];
+      dev.log(
+        'cache input $firstCacheName shape=$shape',
+        name: 'EspnetDecoder',
+      );
       if (shape is List && shape.length >= 3) {
         final size = shape[2];
         if (size is int && size > 0) return size;
       }
-    } catch (_) {
-      // Fall through to the configured value below.
+    } catch (e, st) {
+      dev.log('getInputInfo failed: $e', name: 'EspnetDecoder', stackTrace: st);
     }
-    return _config.decoderOutputSize;
+    return null;
   }
 
   Future<OrtTransformerDecoderRunner> makeRunner(
@@ -75,8 +85,22 @@ class EspnetDecoderService {
     if (session == null) {
       throw StateError('EspnetDecoderService must be initialized first.');
     }
+    // ESPnet decoders use attention_dim == encoder output size, so the encoder
+    // output's last axis is the right cache width when the model didn't say.
+    if (!_sizeFromModel && encoderOutput.shape.isNotEmpty) {
+      final encDim = encoderOutput.shape.last;
+      if (encDim > 0 && encDim != _decoderOutputSize) {
+        dev.log(
+          'cacheSize fallback $_decoderOutputSize != encoder dim $encDim, '
+          'using $encDim',
+          name: 'EspnetDecoder',
+        );
+        _decoderOutputSize = encDim;
+      }
+    }
     dev.log(
-      'makeRunner: encoderOut shape=${encoderOutput.shape}',
+      'makeRunner: encoderOut shape=${encoderOutput.shape} '
+      'cacheSize=$_decoderOutputSize',
       name: 'EspnetDecoder',
     );
     final encoderOut = await OrtValue.fromList(
