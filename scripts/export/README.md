@@ -76,6 +76,8 @@ Options:
 ```
 --tag TAG        HuggingFace model tag  (default: YuanyuanZhang/EnglishGigaspeechConformerFBank_M01)
 --output PATH    Output .asrmodel path  (default: <model_name>.asrmodel)
+--max-seq-len N  Longest input in encoder frames (default 3000, about 2 min of audio;
+                 espnet_onnx's own default of 512 limits input to about 20 s)
 --no-package     Stop after ONNX export; skip the .asrmodel step
 ```
 
